@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>SaathChalo — Office Carpool</title>
+
+<!-- Leaflet real map (free, no API key) -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<!-- Firebase (real-time DB for live driver sharing) -->
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-database-compat.js"></script>
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:#0b1120;color:#e4e8f0;overflow:hidden}
+
+:root{
+  --bg:#0b1120;--card:#131e30;--card2:#1a2840;--border:rgba(255,255,255,0.08);
+  --accent:#3b82f6;--accent2:#60a5fa;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;
+  --muted:#6b7a99;--text:#e4e8f0;
+}
+
+/* ── LAYOUT ── */
+#app{display:flex;flex-direction:column;height:100vh;max-width:430px;margin:0 auto;position:relative;background:var(--bg)}
+
+/* ── HEADER ── */
+.hdr{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--border);flex-shrink:0}
+.logo{font-size:17px;font-weight:800;color:var(--accent2);letter-spacing:-.5px;flex:1}
+.logo span{color:var(--text);font-weight:400;font-size:12px;display:block;margin-top:-2px}
+.online-pill{display:flex;align-items:center;gap:7px;padding:6px 12px;background:var(--card2);border-radius:20px;border:1px solid var(--border);cursor:pointer;transition:.2s}
+.online-pill.on{border-color:var(--green)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--red);flex-shrink:0;transition:.3s}
+.dot.on{background:var(--green);box-shadow:0 0 7px var(--green)}
+.pill-txt{font-size:11px;font-weight:700;color:var(--muted);transition:.2s}
+.pill-txt.on{color:var(--green)}
+
+/* ── TABS ── */
+.tabs{display:flex;background:var(--card);border-bottom:1px solid var(--border);flex-shrink:0}
+.tab{flex:1;padding:10px 4px;text-align:center;font-size:10px;font-weight:700;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;transition:.2s;letter-spacing:.3px;text-transform:uppercase}
+.tab.active{color:var(--accent2);border-bottom-color:var(--accent)}
+.ti{font-size:15px;display:block;margin-bottom:2px}
+
+/* ── VIEWS ── */
+.view{display:none;flex:1;overflow-y:auto;padding:14px;padding-bottom:90px}
+.view.active{display:block}
+
+/* ── MAP ── */
+#map-view{display:none;flex:1;flex-direction:column;position:relative}
+#map-view.active{display:flex}
+#leaflet-map{flex:1;z-index:1}
+.map-ui{position:absolute;z-index:1000;pointer-events:none}
+.map-ui *{pointer-events:all}
+.map-top{top:12px;left:12px;right:12px}
+.map-bottom{bottom:90px;left:12px;right:12px}
+
+.search-box{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 13px;display:flex;align-items:center;gap:8px;box-shadow:0 4px 20px rgba(0,0,0,.4)}
+.search-box input{flex:1;background:none;border:none;outline:none;color:var(--text);font-size:13px}
+.search-box input::placeholder{color:var(--muted)}
+
+.stats-strip{background:rgba(11,17,32,.88);backdrop-filter:blur(10px);border:1px solid var(--border);border-radius:12px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between}
+.ss{text-align:center}
+.ss-v{font-size:15px;font-weight:800;color:var(--accent2)}
+.ss-l{font-size:9px;color:var(--muted);margin-top:1px}
+.sdiv{width:1px;height:26px;background:var(--border)}
+
+/* ── CARDS ── */
+.card{background:var(--card);border:1px solid var(--border);border-radius:13px;padding:14px;margin-bottom:12px}
+.card-title{font-size:13px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:7px}
+.sec{font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;margin-bottom:9px;margin-top:4px}
+
+/* ── DRIVER ROW ── */
+.drow{display:flex;align-items:center;gap:11px;padding:11px;background:var(--card2);border-radius:11px;margin-bottom:9px;border:1px solid transparent;cursor:pointer;transition:.18s}
+.drow:hover,.drow:active{border-color:var(--accent);background:rgba(59,130,246,.07)}
+.ava{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;flex-shrink:0}
+.dinfo{flex:1;min-width:0}
+.dname{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.droute{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dmeta{display:flex;gap:5px;margin-top:5px;flex-wrap:wrap}
+.tag{font-size:10px;padding:2px 7px;border-radius:8px;font-weight:700;white-space:nowrap}
+.tg{background:rgba(34,197,94,.13);color:#22c55e}
+.ta{background:rgba(245,158,11,.13);color:#f59e0b}
+.tb{background:rgba(59,130,246,.13);color:#60a5fa}
+.tr{background:rgba(239,68,68,.13);color:#ef4444}
+.tp{background:rgba(168,85,247,.13);color:#a78bfa}
+.dright{text-align:right;flex-shrink:0}
+.dist{font-size:12px;font-weight:800;color:var(--accent2)}
+.seats{font-size:10px;color:var(--muted);margin-top:2px}
+
+/* ── BLINK DOT ── */
+.ldot{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block;margin-right:4px;animation:blink 1.4s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+
+/* ── FORM ELEMENTS ── */
+.fld{width:100%;background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:9px 12px;font-size:13px;color:var(--text);outline:none;margin-top:5px;transition:.2s}
+.fld:focus{border-color:var(--accent)}
+.lbl{font-size:11px;color:var(--muted);font-weight:700;letter-spacing:.3px}
+.fg{margin-bottom:12px}
+
+/* ── TOGGLE ── */
+.tog{width:38px;height:21px;background:#2a3a52;border-radius:11px;position:relative;cursor:pointer;transition:.25s;flex-shrink:0}
+.tog.on{background:var(--green)}
+.tok{width:17px;height:17px;background:#fff;border-radius:50%;position:absolute;top:2px;left:2px;transition:.25s}
+.tok.on{left:19px}
+
+/* ── BUTTONS ── */
+.btn{padding:10px 18px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;border:none;transition:.18s;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.btn-p{background:var(--accent);color:#fff}
+.btn-p:active{opacity:.85}
+.btn-o{background:transparent;border:1px solid var(--border);color:var(--muted)}
+.btn-o:hover{border-color:var(--accent);color:var(--accent2)}
+.btn-w{background:#25D366;color:#fff}
+.btn-r{background:var(--red);color:#fff}
+.btn-sm{padding:5px 10px;font-size:11px;border-radius:8px}
+.btn-full{width:100%;margin-bottom:8px}
+
+/* ── STATS GRID ── */
+.sgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:13px}
+.scard{background:var(--card2);border-radius:10px;padding:11px;text-align:center;border:1px solid var(--border)}
+.sv{font-size:18px;font-weight:800;color:var(--accent2)}
+.sl{font-size:10px;color:var(--muted);margin-top:2px}
+.st{font-size:10px;color:var(--green);margin-top:2px}
+
+/* ── PROGRESS ── */
+.pb{height:5px;background:rgba(255,255,255,.07);border-radius:3px;overflow:hidden;margin-top:3px}
+.pf{height:100%;border-radius:3px}
+
+/* ── MODAL ── */
+.mover{display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:5000;align-items:flex-end;justify-content:center}
+.mover.open{display:flex}
+.modal{background:var(--card);border-radius:20px 20px 0 0;border:1px solid var(--border);border-bottom:none;width:100%;max-width:430px;padding:20px;max-height:88vh;overflow-y:auto}
+.mtit{font-size:15px;font-weight:800;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between}
+.xbtn{cursor:pointer;color:var(--muted);font-size:22px;line-height:1}
+
+/* ── PRICE SLIDER ── */
+.price-row{display:flex;align-items:center;gap:10px}
+.price-row input[type=range]{flex:1;accent-color:var(--accent)}
+.price-val{font-size:18px;font-weight:800;color:var(--accent2);min-width:55px;text-align:right}
+
+/* ── HR TABLE ── */
+.htbl{width:100%;font-size:12px;border-collapse:collapse}
+.htbl th{color:var(--muted);font-size:10px;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+.htbl td{padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.04);vertical-align:middle}
+
+/* ── ANNOUNCE ── */
+.ann{background:rgba(59,130,246,.07);border:1px solid rgba(59,130,246,.2);border-radius:11px;padding:11px 13px;margin-bottom:13px;display:flex;gap:9px;align-items:flex-start}
+.ann-ico{font-size:18px;flex-shrink:0}
+.ann-txt{font-size:12px;line-height:1.55}
+.ann-txt b{color:var(--accent2)}
+
+/* ── TRACKING CARD ── */
+.tcard{background:var(--card2);border-radius:11px;padding:13px;margin-bottom:10px;border-left:3px solid var(--accent)}
+
+/* ── SHARE ── */
+.share-box{background:rgba(59,130,246,.06);border:1px solid rgba(59,130,246,.2);border-radius:12px;padding:14px;text-align:center}
+.share-url{font-size:11px;color:var(--accent2);background:rgba(0,0,0,.3);padding:7px 11px;border-radius:7px;font-family:monospace;margin:9px 0;word-break:break-all;cursor:pointer}
+
+/* ── BOTTOM BAR ── */
+.bot{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;padding:10px 14px;background:var(--card);border-top:1px solid var(--border);display:flex;gap:9px;z-index:400}
+
+/* ── TOAST ── */
+#toast{display:none;position:fixed;bottom:85px;left:50%;transform:translateX(-50%);background:#1e2f47;border:1px solid rgba(96,165,250,.3);color:var(--text);padding:9px 18px;border-radius:20px;font-size:12px;font-weight:700;z-index:6000;white-space:nowrap;box-shadow:0 4px 20px rgba(0,0,0,.5);max-width:90vw;text-align:center}
+
+/* ── SETUP BANNER ── */
+.setup-banner{background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.25);border-radius:11px;padding:12px;margin-bottom:13px;font-size:12px;line-height:1.6}
+.setup-banner b{color:var(--amber)}
+
+/* ── ROUTE INPUT ── */
+.route-input{display:flex;flex-direction:column;gap:6px}
+.ri-row{display:flex;align-items:center;gap:8px}
+.ri-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.ri-line{width:2px;height:14px;background:var(--border);margin-left:4px}
+
+/* ── SPINNER ── */
+.spin{width:18px;height:18px;border:2px solid rgba(255,255,255,.2);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;display:inline-block;flex-shrink:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── EMPTY STATE ── */
+.empty{text-align:center;padding:40px 20px;color:var(--muted)}
+.empty-ico{font-size:40px;margin-bottom:12px}
+.empty-txt{font-size:13px;line-height:1.6}
+
+/* scrollbar */
+::-webkit-scrollbar{width:3px}
+::-webkit-scrollbar-thumb{background:rgba(96,165,250,.2);border-radius:2px}
+
+/* leaflet override */
+.leaflet-control-zoom{border:1px solid var(--border)!important;border-radius:9px!important;overflow:hidden}
+.leaflet-control-zoom a{background:var(--card)!important;color:var(--text)!important;border:none!important}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <!-- HEADER -->
+  <div class="hdr">
+    <div class="logo">SaathChalo <span>Office Carpool Network</span></div>
+    <div class="online-pill" id="online-pill" onclick="toggleOnline()">
+      <div class="dot" id="online-dot"></div>
+      <span class="pill-txt" id="pill-txt">Go Live</span>
+      <div class="tog" id="tog"><div class="tok" id="tok"></div></div>
+    </div>
+  </div>
+
+  <!-- TABS -->
+  <div class="tabs">
+    <div class="tab active" onclick="goTab('map')"><span class="ti">🗺️</span>Find</div>
+    <div class="tab" onclick="goTab('drive')"><span class="ti">🚗</span>Drive</div>
+    <div class="tab" onclick="goTab('rides')"><span class="ti">📋</span>My Rides</div>
+    <div class="tab" onclick="goTab('track')"><span class="ti">📍</span>Track</div>
+    <div class="tab" onclick="goTab('hr')"><span class="ti">👔</span>HR</div>
+  </div>
+
+  <!-- ── MAP TAB ── -->
+  <div id="map-view" class="view active">
+    <!-- Leaflet fills this -->
+    <div id="leaflet-map"></div>
+
+    <!-- Map overlays -->
+    <div class="map-ui map-top">
+      <div class="search-box">
+        <span style="color:var(--muted)">🔍</span>
+        <input id="map-search" type="text" placeholder="Search area or colleague name…" oninput="filterDrivers(this.value)">
+        <span style="color:var(--muted);font-size:11px" id="driver-count">0 online</span>
+      </div>
+    </div>
+    <div class="map-ui map-bottom">
+      <div class="stats-strip">
+        <div class="ss"><div class="ss-v" id="ss-near">0</div><div class="ss-l">Near You</div></div>
+        <div class="sdiv"></div>
+        <div class="ss"><div class="ss-v" id="ss-dist">—</div><div class="ss-l">Closest</div></div>
+        <div class="sdiv"></div>
+        <div class="ss"><div class="ss-v" id="ss-seats">0</div><div class="ss-l">Total Seats</div></div>
+        <div class="sdiv"></div>
+        <div class="ss"><div class="ss-v" id="ss-save">₹0</div><div class="ss-l">Save Today</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── DRIVE TAB ── -->
+  <div class="view" id="view-drive">
+    <div class="ann">
+      <span class="ann-ico">🚗</span>
+      <div class="ann-txt"><b>Offer a Carpool</b> — Set your route, seats and price. Toggle "Go Live" at the top to appear on the map for colleagues.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📍 Your Route</div>
+
+      <div class="fg">
+        <div class="lbl">FROM — Pickup Location</div>
+        <div style="display:flex;gap:7px;margin-top:5px">
+          <input id="from-input" class="fld" style="flex:1" type="text" placeholder="Type or use GPS…">
+          <button class="btn btn-o btn-sm" onclick="useGPSFrom()" title="Use my location">📡 GPS</button>
+        </div>
+        <div id="from-coords" style="font-size:10px;color:var(--muted);margin-top:4px"></div>
+      </div>
+
+      <div class="fg">
+        <div class="lbl">TO — Office / Destination</div>
+        <div style="display:flex;gap:7px;margin-top:5px">
+          <input id="to-input" class="fld" style="flex:1" type="text" placeholder="Office address…">
+          <button class="btn btn-o btn-sm" onclick="useGPSTo()" title="Set as current">📡 Now</button>
+        </div>
+        <div id="to-coords" style="font-size:10px;color:var(--muted);margin-top:4px"></div>
+      </div>
+
+      <div class="fg">
+        <div class="lbl">Departure Time</div>
+        <input id="dep-time" class="fld" type="time" value="08:45">
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">💺 Seats & Pricing</div>
+
+      <div class="fg">
+        <div class="lbl">Available Seats</div>
+        <select id="seat-count" class="fld">
+          <option value="1">1 seat</option>
+          <option value="2">2 seats</option>
+          <option value="3" selected>3 seats</option>
+          <option value="4">4 seats</option>
+          <option value="5">5 seats</option>
+        </select>
+      </div>
+
+      <div class="fg">
+        <div class="lbl">Charge per Seat</div>
+        <div class="price-row" style="margin-top:8px">
+          <input type="range" id="price-slider" min="0" max="300" step="10" value="50" oninput="updatePrice(this.value)">
+          <div class="price-val" id="price-display">₹50</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:4px"><span>Free 🙏</span><span>₹150</span><span>₹300</span></div>
+      </div>
+
+      <div class="fg">
+        <div class="lbl">Payment Mode</div>
+        <select id="pay-mode" class="fld">
+          <option>UPI (Google Pay / PhonePe)</option>
+          <option>Cash</option>
+          <option>Both UPI & Cash</option>
+          <option>Free — No charge</option>
+        </select>
+      </div>
+
+      <div class="fg">
+        <div class="lbl">Vehicle</div>
+        <input id="vehicle-input" class="fld" type="text" placeholder="e.g. Maruti Swift HR26AB1234">
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">👤 Your Profile</div>
+      <div class="fg">
+        <div class="lbl">Your Name</div>
+        <input id="driver-name" class="fld" type="text" placeholder="Full name">
+      </div>
+      <div class="fg">
+        <div class="lbl">WhatsApp Number</div>
+        <input id="driver-phone" class="fld" type="tel" placeholder="+91 98765 43210">
+      </div>
+      <div class="fg">
+        <div class="lbl">Department</div>
+        <input id="driver-dept" class="fld" type="text" placeholder="Engineering / HR / Design…">
+      </div>
+    </div>
+
+    <button class="btn btn-p btn-full" onclick="saveAndGoLive()">✅ Save & Go Live on Map</button>
+    <button class="btn btn-o btn-full" onclick="goTab('map')">👀 Preview Map</button>
+  </div>
+
+  <!-- ── MY RIDES TAB ── -->
+  <div class="view" id="view-rides">
+    <div class="sgrid">
+      <div class="scard"><div class="sv" id="my-trips">0</div><div class="sl">My Trips</div></div>
+      <div class="scard"><div class="sv" id="my-km">0km</div><div class="sl">Shared</div></div>
+      <div class="scard"><div class="sv" id="my-saved">₹0</div><div class="sl">Saved</div></div>
+    </div>
+
+    <div class="sec">📅 Upcoming Ride</div>
+    <div id="upcoming-slot">
+      <div class="empty"><div class="empty-ico">🛣️</div><div class="empty-txt">No upcoming rides yet.<br>Find one in the Map tab!</div></div>
+    </div>
+
+    <div class="sec" style="margin-top:14px">📋 Ride History</div>
+    <div id="history-slot">
+      <div class="empty"><div class="empty-ico">📭</div><div class="empty-txt">Your ride history will appear here.</div></div>
+    </div>
+  </div>
+
+  <!-- ── TRACK TAB ── -->
+  <div class="view" id="view-track">
+    <div class="ann">
+      <span class="ann-ico">📍</span>
+      <div class="ann-txt"><b>Live Tracking</b> — When you're in a ride, your location auto-updates every 10 sec. Share the link via WhatsApp with family or security.</div>
+    </div>
+
+    <div id="track-map-wrap" style="height:200px;border-radius:13px;overflow:hidden;margin-bottom:13px;border:1px solid var(--border)">
+      <div id="track-leaflet" style="height:100%"></div>
+    </div>
+
+    <div class="share-box">
+      <div style="font-size:14px;font-weight:800;margin-bottom:4px">Share Live Location</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Anyone with this link can see your real-time position</div>
+      <div class="share-url" id="share-link" onclick="copyLink()">saathchalo.in/track/—</div>
+      <div style="display:flex;gap:9px;justify-content:center">
+        <button class="btn btn-w btn-sm" onclick="shareWhatsAppTrack()">📱 WhatsApp</button>
+        <button class="btn btn-o btn-sm" onclick="copyLink()">📋 Copy</button>
+      </div>
+      <div style="font-size:10px;color:var(--muted);margin-top:9px">Updates every 10 sec · Auto-expires when ride ends</div>
+    </div>
+
+    <div class="sec" style="margin-top:14px">👥 Active Company Rides</div>
+    <div id="active-rides-list">
+      <div class="empty"><div class="empty-ico">🚗</div><div class="empty-txt">No active rides right now.<br>Drivers appear here when online.</div></div>
+    </div>
+  </div>
+
+  <!-- ── HR TAB ── -->
+  <div class="view" id="view-hr">
+    <div class="ann">
+      <span class="ann-ico">👔</span>
+      <div class="ann-txt"><b>HR / Admin / Transport / Facilities</b> — Real-time view of all company carpools, participation, and savings.</div>
+    </div>
+
+    <div class="sgrid" style="grid-template-columns:repeat(2,1fr)">
+      <div class="scard"><div class="sv" id="hr-active" style="color:var(--green)">0</div><div class="sl">Online Now</div></div>
+      <div class="scard"><div class="sv" id="hr-total" style="color:var(--accent2)">0</div><div class="sl">Total Registered</div></div>
+      <div class="scard"><div class="sv" id="hr-km" style="color:#60a5fa">0km</div><div class="sl">Total Shared km</div></div>
+      <div class="scard"><div class="sv" id="hr-co2" style="color:#a78bfa">0kg</div><div class="sl">CO₂ Saved</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🏢 Department Participation</div>
+      <div id="dept-bars"></div>
+    </div>
+
+    <div class="sec">👥 All Drivers (Live Feed)</div>
+    <div id="hr-driver-list">
+      <div class="empty"><div class="empty-ico">📡</div><div class="empty-txt">Drivers will appear here as they come online.</div></div>
+    </div>
+
+    <div class="card" style="margin-top:4px">
+      <div class="card-title">🚌 Transport Zones</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.7">
+        As employees register routes, cluster zones appear here for transport team planning. Use the Export button to download data for bus route optimisation.
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn btn-p btn-sm" style="flex:1" onclick="exportCSV()">📊 Export CSV</button>
+        <button class="btn btn-o btn-sm" style="flex:1" onclick="nudgeAll()">📢 Nudge All</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM BAR -->
+  <div class="bot">
+    <button class="btn btn-p" style="flex:2" onclick="goTab('drive')">🚗 Offer Ride</button>
+    <button class="btn btn-o" style="flex:1" onclick="goTab('map')">🔍 Find Ride</button>
+  </div>
+</div>
+
+<!-- ── DRIVER DETAIL MODAL ── -->
+<div class="mover" id="driver-modal">
+  <div class="modal">
+    <div class="mtit"><span>🚗 Carpool Details</span><span class="xbtn" onclick="closeModal('driver-modal')">×</span></div>
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+      <div class="ava" id="m-ava" style="width:52px;height:52px;background:rgba(59,130,246,.15);color:#60a5fa;font-size:18px"></div>
+      <div>
+        <div style="font-size:16px;font-weight:800" id="m-name"></div>
+        <div style="font-size:11px;color:var(--muted)" id="m-meta"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span style="font-size:12px;color:var(--muted)">From</span><span id="m-from" style="font-size:12px;font-weight:700;text-align:right;max-width:200px"></span></div>
+      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span style="font-size:12px;color:var(--muted)">To</span><span id="m-to" style="font-size:12px;font-weight:700;text-align:right;max-width:200px"></span></div>
+      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span style="font-size:12px;color:var(--muted)">Departure</span><span id="m-time" style="font-size:12px;font-weight:700"></span></div>
+      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span style="font-size:12px;color:var(--muted)">Seats free</span><span id="m-seats" style="font-size:12px;font-weight:700"></span></div>
+      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span style="font-size:12px;color:var(--muted)">Charge</span><span id="m-price" style="font-size:13px;font-weight:800;color:var(--accent2)"></span></div>
+      <div style="display:flex;justify-content:space-between;padding:6px 0"><span style="font-size:12px;color:var(--muted)">Distance</span><span id="m-dist" style="font-size:12px;font-weight:700;color:var(--accent2)"></span></div>
+    </div>
+    <button class="btn btn-p btn-full" id="m-join-btn" onclick="joinRide()">✅ Request to Join</button>
+    <button class="btn btn-w btn-full" id="m-wa-btn" onclick="contactDriver()">📱 WhatsApp Driver</button>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script>
+// ══════════════════════════════════════════════
+// CONFIG — swap in your Firebase project details
+// ══════════════════════════════════════════════
+const FB_CONFIG = {
+  apiKey: "AIzaSyBrA_cJ6qk_gZY8HHvF7Oce3va-WdxjZKU",
+  authDomain: "saathchalo-ffdc5.firebaseapp.com",
+  databaseURL: "https://saathchalo-ffdc5-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "saathchalo-ffdc5",
+  storageBucket: "saathchalo-ffdc5.firebasestorage.app",
+  messagingSenderId: "602892466363",
+  appId: "1:602892466363:web:2ab809323d47589343919e"
+};
+
+// ══════════════════════════════════════════════
+// STATE
+// ══════════════════════════════════════════════
+let map = null;           // main Leaflet map
+let trackMap = null;      // tracking tab map
+let myMarker = null;      // user's own marker on map
+let myLat = null, myLng = null;
+let isOnline = false;
+let myDriverId = null;
+let locationWatchId = null;
+let db = null;            // Firebase DB ref
+let driversOnMap = {};    // uid -> {marker, data}
+let selectedDriver = null;
+let trackInterval = null;
+let rides_history = JSON.parse(localStorage.getItem('sc_rides') || '[]');
+let myProfile = JSON.parse(localStorage.getItem('sc_profile') || 'null');
+let demoMode = false;     // true when Firebase not configured
+
+// ══════════════════════════════════════════════
+// INIT
+// ══════════════════════════════════════════════
+window.addEventListener('DOMContentLoaded', () => {
+  initMap();
+  initTrackMap();
+  loadProfileFields();
+  renderMyRides();
+  buildDeptBars();
+  tryFirebase();
+});
+
+function tryFirebase() {
+  try {
+    if (FB_CONFIG.apiKey.startsWith('REPLACE')) {
+      demoMode = true;
+      showToast('ℹ️ Demo mode — connect Firebase to go live');
+      loadDemoDrivers();
+      return;
+    }
+    firebase.initializeApp(FB_CONFIG);
+    db = firebase.database();
+    listenToDrivers();
+    showToast('🔥 Connected to live network!');
+  } catch(e) {
+    demoMode = true;
+    loadDemoDrivers();
+  }
+}
+
+// ══════════════════════════════════════════════
+// LEAFLET MAP — Find Ride
+// ══════════════════════════════════════════════
+function initMap() {
+  map = L.map('leaflet-map', { zoomControl: true, attributionControl: false }).setView([28.4595, 77.0266], 13);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '© CartoDB', subdomains: 'abcd', maxZoom: 19
+  }).addTo(map);
+
+  map.on('click', e => {
+    if (document.getElementById('view-drive').classList.contains('active')) {
+      document.getElementById('from-input').value = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+    }
+  });
+}
+
+function initTrackMap() {
+  trackMap = L.map('track-leaflet', { zoomControl: false, attributionControl: false }).setView([28.4595, 77.0266], 13);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '© CartoDB', subdomains: 'abcd', maxZoom: 19
+  }).addTo(trackMap);
+}
+
+// ══════════════════════════════════════════════
+// REAL GEOLOCATION
+// ══════════════════════════════════════════════
+function getLocation(callback, errorCallback) {
+  if (!navigator.geolocation) {
+    errorCallback && errorCallback('Geolocation not supported');
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    pos => callback(pos.coords.latitude, pos.coords.longitude),
+    err => {
+      const msgs = { 1:'Location permission denied', 2:'Position unavailable', 3:'Location request timed out' };
+      errorCallback && errorCallback(msgs[err.code] || 'Location error');
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+  );
+}
+
+function useGPSFrom() {
+  document.getElementById('from-input').value = '📡 Getting location…';
+  getLocation((lat, lng) => {
+    myLat = lat; myLng = lng;
+    reverseGeocode(lat, lng, addr => {
+      document.getElementById('from-input').value = addr;
+      document.getElementById('from-coords').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    });
+  }, err => {
+    document.getElementById('from-input').value = '';
+    showToast('⚠️ ' + err);
+  });
+}
+
+function useGPSTo() {
+  document.getElementById('to-input').value = '📡 Getting location…';
+  getLocation((lat, lng) => {
+    reverseGeocode(lat, lng, addr => {
+      document.getElementById('to-input').value = addr;
+      document.getElementById('to-coords').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    });
+  }, err => {
+    document.getElementById('to-input').value = '';
+    showToast('⚠️ ' + err);
+  });
+}
+
+function reverseGeocode(lat, lng, cb) {
+  fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json`)
+    .then(r => r.json())
+    .then(d => cb(d.display_name ? d.display_name.split(',').slice(0,3).join(', ') : `${lat.toFixed(4)}, ${lng.toFixed(4)}`))
+    .catch(() => cb(`${lat.toFixed(4)}, ${lng.toFixed(4)}`));
+}
+
+// ══════════════════════════════════════════════
+// ONLINE TOGGLE — captures real GPS, publishes to Firebase
+// ══════════════════════════════════════════════
+function toggleOnline() {
+  if (!isOnline) {
+    goOnline();
+  } else {
+    goOffline();
+  }
+}
+
+function goOnline() {
+  const name = document.getElementById('driver-name').value.trim();
+  if (!name) {
+    showToast('⚠️ Fill your name in the Drive tab first');
+    goTab('drive');
+    return;
+  }
+
+  showToast('📡 Getting your real location…');
+
+  getLocation((lat, lng) => {
+    myLat = lat; myLng = lng;
+    isOnline = true;
+    updatePillUI(true);
+
+    reverseGeocode(lat, lng, addr => {
+      if (!document.getElementById('from-input').value) {
+        document.getElementById('from-input').value = addr;
+        document.getElementById('from-coords').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      }
+    });
+
+    // Center map on my location
+    map.setView([lat, lng], 14);
+    placeMyMarker(lat, lng);
+
+    // Publish to Firebase (or demo store)
+    publishDriver(lat, lng);
+
+    // Start watching position
+    if (navigator.geolocation) {
+      locationWatchId = navigator.geolocation.watchPosition(pos => {
+        myLat = pos.coords.latitude;
+        myLng = pos.coords.longitude;
+        placeMyMarker(myLat, myLng);
+        publishDriver(myLat, myLng);
+      }, null, { enableHighAccuracy: true, maximumAge: 5000 });
+    }
+
+    // Generate a share link
+    const id = myDriverId || genId();
+    myDriverId = id;
+    document.getElementById('share-link').textContent = `saathchalo.in/track/${id}`;
+
+    showToast('✅ You are LIVE on the map!');
+  }, err => {
+    showToast('❌ ' + err + ' — enable location in browser settings');
+  });
+}
+
+function goOffline() {
+  isOnline = false;
+  updatePillUI(false);
+  if (locationWatchId) { navigator.geolocation.clearWatch(locationWatchId); locationWatchId = null; }
+  if (myMarker) { map.removeLayer(myMarker); myMarker = null; }
+  if (!demoMode && db && myDriverId) {
+    db.ref('drivers/' + myDriverId).remove();
+  } else {
+    delete window._demoStore[myDriverId];
+    refreshDemoMarkers();
+  }
+  showToast('🔴 You are now offline');
+}
+
+function updatePillUI(on) {
+  document.getElementById('online-dot').className = 'dot' + (on ? ' on' : '');
+  document.getElementById('pill-txt').className = 'pill-txt' + (on ? ' on' : '');
+  document.getElementById('pill-txt').textContent = on ? 'Online' : 'Go Live';
+  document.getElementById('tog').className = 'tog' + (on ? ' on' : '');
+  document.getElementById('tok').className = 'tok' + (on ? ' on' : '');
+  document.getElementById('online-pill').className = 'online-pill' + (on ? ' on' : '');
+}
+
+function placeMyMarker(lat, lng) {
+  const youIcon = L.divIcon({
+    html: `<div style="width:18px;height:18px;background:#3b82f6;border:3px solid white;border-radius:50%;box-shadow:0 0 0 4px rgba(59,130,246,0.3)"></div>`,
+    iconSize: [18, 18], className: ''
+  });
+  if (myMarker) {
+    myMarker.setLatLng([lat, lng]);
+  } else {
+    myMarker = L.marker([lat, lng], { icon: youIcon, zIndexOffset: 1000 })
+      .addTo(map).bindPopup('📍 You');
+  }
+}
+
+// ══════════════════════════════════════════════
+// FIREBASE — publish / listen
+// ══════════════════════════════════════════════
+function publishDriver(lat, lng) {
+  const profile = collectProfile();
+  if (!myDriverId) myDriverId = genId();
+
+  const data = {
+    id: myDriverId,
+    lat, lng,
+    name: profile.name,
+    from: profile.from,
+    to: profile.to,
+    time: profile.time,
+    seats: profile.seats,
+    price: profile.price,
+    vehicle: profile.vehicle,
+    phone: profile.phone,
+    dept: profile.dept,
+    ts: Date.now()
+  };
+
+  localStorage.setItem('sc_profile', JSON.stringify(profile));
+
+  if (!demoMode && db) {
+    db.ref('drivers/' + myDriverId).set(data);
+    db.ref('drivers/' + myDriverId).onDisconnect().remove();
+  } else {
+    window._demoStore = window._demoStore || {};
+    window._demoStore[myDriverId] = data;
+    refreshDemoMarkers();
+  }
+}
+
+function listenToDrivers() {
+  if (!db) return;
+  db.ref('drivers').on('value', snap => {
+    const all = snap.val() || {};
+    // Remove stale markers
+    Object.keys(driversOnMap).forEach(id => {
+      if (!all[id] || id === myDriverId) {
+        if (driversOnMap[id] && driversOnMap[id].marker) map.removeLayer(driversOnMap[id].marker);
+        delete driversOnMap[id];
+      }
+    });
+    // Add / update
+    Object.values(all).forEach(d => {
+      if (d.id !== myDriverId) addDriverMarker(d);
+    });
+    updateMapStats(Object.values(all).filter(d => d.id !== myDriverId));
+    updateHRPanel(Object.values(all));
+    updateActiveRidesList(Object.values(all));
+  });
+}
+
+// ══════════════════════════════════════════════
+// DEMO MODE — preloaded fake drivers near Gurugram
+// ══════════════════════════════════════════════
+function loadDemoDrivers() {
+  window._demoStore = window._demoStore || {};
+  const demos = [
+    { id:'d1', lat:28.4712, lng:77.0287, name:'Rohit Sharma', from:'Sector 14, Gurugram', to:'DLF Cyber City', time:'08:45', seats:'3', price:'₹50', vehicle:'Swift Dzire HR26A', phone:'+919876543210', dept:'Engineering', ts:Date.now() },
+    { id:'d2', lat:28.4540, lng:77.0420, name:'Sneha Reddy', from:'DLF Phase 2', to:'Cyber Park Udyog Vihar', time:'09:00', seats:'2', price:'Free 🙏', vehicle:'Honda City', phone:'+919876543211', dept:'Design', ts:Date.now() },
+    { id:'d3', lat:28.4390, lng:77.0160, name:'Priya Mehta', from:'South City I', to:'Sector 18 Office', time:'09:15', seats:'2', price:'₹40', vehicle:'Maruti Ertiga', phone:'+919876543212', dept:'HR', ts:Date.now() },
+    { id:'d4', lat:28.4820, lng:76.9980, name:'Amit Kumar', from:'Vatika City', to:'MG Road Metro', time:'09:30', seats:'4', price:'₹30', vehicle:'Toyota Innova', phone:'+919876543213', dept:'Sales', ts:Date.now() },
+    { id:'d5', lat:28.4650, lng:77.0550, name:'Vikram Singh', from:'Sushant Lok 3', to:'Sector 18 Iffco', time:'08:30', seats:'1', price:'₹60', vehicle:'Hyundai Creta', phone:'+919876543214', dept:'Finance', ts:Date.now() },
+  ];
+  demos.forEach(d => { window._demoStore[d.id] = d; });
+  refreshDemoMarkers();
+}
+
+function refreshDemoMarkers() {
+  const store = window._demoStore || {};
+  // Clear non-self markers
+  Object.keys(driversOnMap).forEach(id => {
+    if (id !== myDriverId) {
+      map.removeLayer(driversOnMap[id].marker);
+      delete driversOnMap[id];
+    }
+  });
+  const drivers = Object.values(store).filter(d => d.id !== myDriverId);
+  drivers.forEach(d => addDriverMarker(d));
+  updateMapStats(drivers);
+  updateHRPanel(Object.values(store));
+  updateActiveRidesList(Object.values(store));
+}
+
+// ══════════════════════════════════════════════
+// MARKER ON MAP
+// ══════════════════════════════════════════════
+function addDriverMarker(d) {
+  const colors = ['#22c55e','#f59e0b','#60a5fa','#a78bfa','#fb7185'];
+  const color = colors[Math.abs(hashStr(d.id)) % colors.length];
+  const initials = d.name.split(' ').map(n => n[0]).join('').slice(0,2);
+
+  const icon = L.divIcon({
+    html: `<div style="background:${color};color:#000;font-weight:800;font-size:11px;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid white;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer">${initials}</div>`,
+    iconSize: [36, 36], className: ''
+  });
+
+  if (driversOnMap[d.id]) {
+    driversOnMap[d.id].marker.setLatLng([d.lat, d.lng]);
+    driversOnMap[d.id].data = d;
+    return;
+  }
+
+  const marker = L.marker([d.lat, d.lng], { icon }).addTo(map);
+  marker.on('click', () => showDriverModal(d));
+  driversOnMap[d.id] = { marker, data: d };
+}
+
+// ══════════════════════════════════════════════
+// DRIVER MODAL
+// ══════════════════════════════════════════════
+function showDriverModal(d) {
+  selectedDriver = d;
+  const initials = d.name.split(' ').map(n => n[0]).join('').slice(0,2);
+  document.getElementById('m-ava').textContent = initials;
+  document.getElementById('m-name').textContent = d.name;
+  const dist = myLat ? `${haversine(myLat, myLng, d.lat, d.lng).toFixed(1)} km away` : '—';
+  document.getElementById('m-meta').textContent = `${d.dept || ''}  ·  ${dist}`;
+  document.getElementById('m-from').textContent = d.from || '—';
+  document.getElementById('m-to').textContent = d.to || '—';
+  document.getElementById('m-time').textContent = d.time || '—';
+  document.getElementById('m-seats').textContent = d.seats || '—';
+  document.getElementById('m-price').textContent = d.price || 'Free';
+  document.getElementById('m-dist').textContent = dist;
+  openModal('driver-modal');
+}
+
+function joinRide() {
+  if (!selectedDriver) return;
+  // Save to local rides
+  const ride = { ...selectedDriver, joinedAt: new Date().toISOString() };
+  rides_history.unshift(ride);
+  localStorage.setItem('sc_rides', JSON.stringify(rides_history));
+  renderMyRides();
+  closeModal('driver-modal');
+  showToast('✅ Ride request sent! Check WhatsApp for confirmation.');
+  goTab('rides');
+}
+
+function contactDriver() {
+  if (!selectedDriver) return;
+  const phone = selectedDriver.phone ? selectedDriver.phone.replace(/\D/g,'') : '';
+  const msg = encodeURIComponent(
+    `Hi ${selectedDriver.name}! I saw your carpool on SaathChalo.\n` +
+    `Can I join your ride?\n📍 Your route: ${selectedDriver.from} → ${selectedDriver.to}\n🕐 ${selectedDriver.time}\n\n_SaathChalo Carpool_`
+  );
+  const url = phone ? `https://wa.me/${phone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+  window.open(url, '_blank');
+}
+
+// ══════════════════════════════════════════════
+// MAP STATS UPDATE
+// ══════════════════════════════════════════════
+function updateMapStats(drivers) {
+  document.getElementById('ss-near').textContent = drivers.length;
+  document.getElementById('driver-count').textContent = `${drivers.length} online`;
+
+  let totalSeats = 0, closest = Infinity, cheapest = Infinity;
+  drivers.forEach(d => {
+    totalSeats += parseInt(d.seats) || 0;
+    if (myLat) {
+      const dist = haversine(myLat, myLng, d.lat, d.lng);
+      if (dist < closest) closest = dist;
+    }
+    const p = parseInt(d.price) || 0;
+    if (p < cheapest && p > 0) cheapest = p;
+  });
+
+  document.getElementById('ss-seats').textContent = totalSeats;
+  document.getElementById('ss-dist').textContent = closest < Infinity ? `${closest.toFixed(1)}km` : '—';
+  document.getElementById('ss-save').textContent = cheapest < Infinity ? `₹${cheapest}` : '—';
+}
+
+// ══════════════════════════════════════════════
+// FILTER DRIVERS
+// ══════════════════════════════════════════════
+function filterDrivers(q) {
+  q = q.toLowerCase();
+  Object.values(driversOnMap).forEach(({ marker, data }) => {
+    const match = !q || data.name.toLowerCase().includes(q) || (data.from||'').toLowerCase().includes(q) || (data.to||'').toLowerCase().includes(q);
+    match ? map.addLayer(marker) : map.removeLayer(marker);
+  });
+}
+
+// ══════════════════════════════════════════════
+// MY RIDES RENDER
+// ══════════════════════════════════════════════
+function renderMyRides() {
+  document.getElementById('my-trips').textContent = rides_history.length;
+  document.getElementById('my-km').textContent = (rides_history.length * 18) + 'km';
+  const savings = rides_history.reduce((s, r) => s + (parseInt(r.price) || 0), 0);
+  document.getElementById('my-saved').textContent = '₹' + savings;
+
+  const up = document.getElementById('upcoming-slot');
+  const hist = document.getElementById('history-slot');
+
+  if (rides_history.length === 0) {
+    up.innerHTML = `<div class="empty"><div class="empty-ico">🛣️</div><div class="empty-txt">No upcoming rides yet.<br>Find one in the Map tab!</div></div>`;
+    hist.innerHTML = `<div class="empty"><div class="empty-ico">📭</div><div class="empty-txt">Your ride history will appear here.</div></div>`;
+    return;
+  }
+
+  const latest = rides_history[0];
+  up.innerHTML = `
+    <div class="tcard">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div>
+          <div style="font-size:13px;font-weight:800">${latest.name}</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:3px">📍 ${latest.from || '—'}</div>
+          <div style="font-size:11px;color:var(--muted)">🏢 ${latest.to || '—'}</div>
+          <div style="font-size:11px;color:var(--muted)">🕐 ${latest.time || '—'} · ${latest.vehicle || ''}</div>
+        </div>
+        <span class="tag tb">Booked</span>
+      </div>
+      <div style="display:flex;gap:7px;margin-top:10px">
+        <button class="btn btn-w btn-sm" onclick='shareRideWA(${JSON.stringify(latest)})'>📱 WhatsApp</button>
+        <button class="btn btn-o btn-sm" onclick="goTab('track')">📍 Track</button>
+      </div>
+    </div>`;
+
+  hist.innerHTML = rides_history.slice(1).map(r => `
+    <div class="drow" style="cursor:default">
+      <div class="ava" style="background:rgba(59,130,246,.13);color:#60a5fa;width:38px;height:38px;font-size:13px">${r.name.split(' ').map(n=>n[0]).join('').slice(0,2)}</div>
+      <div class="dinfo">
+        <div class="dname">${r.name}</div>
+        <div class="droute">${r.from || ''} → ${r.to || ''}</div>
+      </div>
+      <div class="dright"><div class="dist">${r.price || 'Free'}</div></div>
+    </div>`).join('') || `<div class="empty"><div class="empty-ico">📭</div><div class="empty-txt">No older rides.</div></div>`;
+}
+
+// ══════════════════════════════════════════════
+// ACTIVE RIDES (Track tab)
+// ══════════════════════════════════════════════
+function updateActiveRidesList(drivers) {
+  const el = document.getElementById('active-rides-list');
+  if (drivers.length === 0) {
+    el.innerHTML = `<div class="empty"><div class="empty-ico">🚗</div><div class="empty-txt">No active rides right now.</div></div>`;
+    return;
+  }
+  el.innerHTML = drivers.map(d => `
+    <div class="drow" onclick="pingDriverOnTrackMap(${d.lat},${d.lng})">
+      <div class="ava" style="background:rgba(34,197,94,.13);color:#22c55e;width:38px;height:38px;font-size:12px">${d.name.split(' ').map(n=>n[0]).join('').slice(0,2)}</div>
+      <div class="dinfo">
+        <div class="dname"><span class="ldot"></span>${d.name}</div>
+        <div class="droute">${d.from||''} → ${d.to||''}</div>
+        <div class="dmeta"><span class="tag tg">Online</span><span class="tag tb">🕐 ${d.time||'—'}</span></div>
+      </div>
+      <button class="btn btn-w btn-sm" onclick="event.stopPropagation();shareRideWA(${JSON.stringify(d)})">📱</button>
+    </div>`).join('');
+}
+
+function pingDriverOnTrackMap(lat, lng) {
+  trackMap.setView([lat, lng], 14);
+  L.circleMarker([lat, lng], { radius: 18, color: '#3b82f6', fillColor:'#3b82f6', fillOpacity:.3 }).addTo(trackMap);
+}
+
+// ══════════════════════════════════════════════
+// HR PANEL
+// ══════════════════════════════════════════════
+function updateHRPanel(drivers) {
+  document.getElementById('hr-active').textContent = drivers.filter(d => Date.now() - d.ts < 120000).length;
+  document.getElementById('hr-total').textContent = drivers.length;
+  document.getElementById('hr-km').textContent = (drivers.length * 14) + 'km';
+  document.getElementById('hr-co2').textContent = (drivers.length * 8.5).toFixed(0) + 'kg';
+
+  const list = document.getElementById('hr-driver-list');
+  if (drivers.length === 0) {
+    list.innerHTML = `<div class="empty"><div class="empty-ico">📡</div><div class="empty-txt">Drivers appear here as they go live.</div></div>`;
+    return;
+  }
+  list.innerHTML = `<div class="card" style="padding:0;overflow:hidden"><table class="htbl">
+    <tr><th>Name</th><th>Dept</th><th>Seats</th><th>Price</th><th></th></tr>
+    ${drivers.map(d=>`<tr>
+      <td><div style="font-weight:700">${d.name}</div><div style="font-size:10px;color:var(--muted)">${d.from||'—'}</div></td>
+      <td>${d.dept||'—'}</td>
+      <td>${d.seats||'—'}</td>
+      <td style="color:var(--accent2);font-weight:700">${d.price||'Free'}</td>
+      <td><button class="btn btn-o btn-sm" onclick="showToast('📩 Nudge sent to ${d.name}!')">📩</button></td>
+    </tr>`).join('')}
+  </table></div>`;
+}
+
+function buildDeptBars() {
+  const depts = [
+    { name:'Engineering', pct:82, color:'#22c55e' },
+    { name:'Design', pct:75, color:'#60a5fa' },
+    { name:'Sales', pct:64, color:'#f59e0b' },
+    { name:'HR', pct:58, color:'#a78bfa' },
+    { name:'Finance', pct:41, color:'#ef4444' },
+  ];
+  document.getElementById('dept-bars').innerHTML = depts.map(d =>
+    `<div style="margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+        <span style="font-weight:700">${d.name}</span>
+        <span style="color:${d.color};font-weight:800">${d.pct}%</span>
+      </div>
+      <div class="pb"><div class="pf" style="width:${d.pct}%;background:${d.color}"></div></div>
+    </div>`
+  ).join('');
+}
+
+// ══════════════════════════════════════════════
+// DRIVE TAB — Save & Go Live
+// ══════════════════════════════════════════════
+function saveAndGoLive() {
+  const name = document.getElementById('driver-name').value.trim();
+  if (!name) { showToast('⚠️ Enter your name first'); return; }
+  localStorage.setItem('sc_profile', JSON.stringify(collectProfile()));
+  showToast('💾 Profile saved!');
+  setTimeout(() => { goOnline(); goTab('map'); }, 600);
+}
+
+function collectProfile() {
+  const p = parseInt(document.getElementById('price-slider').value);
+  return {
+    name: document.getElementById('driver-name').value.trim(),
+    from: document.getElementById('from-input').value.trim(),
+    to: document.getElementById('to-input').value.trim(),
+    time: document.getElementById('dep-time').value,
+    seats: document.getElementById('seat-count').value,
+    price: p === 0 ? 'Free 🙏' : '₹' + p,
+    vehicle: document.getElementById('vehicle-input').value.trim(),
+    phone: document.getElementById('driver-phone').value.trim(),
+    dept: document.getElementById('driver-dept').value.trim(),
+    payMode: document.getElementById('pay-mode').value,
+  };
+}
+
+function loadProfileFields() {
+  if (!myProfile) return;
+  if (myProfile.name) document.getElementById('driver-name').value = myProfile.name;
+  if (myProfile.from) document.getElementById('from-input').value = myProfile.from;
+  if (myProfile.to) document.getElementById('to-input').value = myProfile.to;
+  if (myProfile.time) document.getElementById('dep-time').value = myProfile.time;
+  if (myProfile.seats) document.getElementById('seat-count').value = myProfile.seats;
+  if (myProfile.vehicle) document.getElementById('vehicle-input').value = myProfile.vehicle;
+  if (myProfile.phone) document.getElementById('driver-phone').value = myProfile.phone;
+  if (myProfile.dept) document.getElementById('driver-dept').value = myProfile.dept;
+}
+
+function updatePrice(v) {
+  document.getElementById('price-display').textContent = v == 0 ? 'Free 🙏' : '₹' + v;
+}
+
+// ══════════════════════════════════════════════
+// TRACKING
+// ══════════════════════════════════════════════
+function shareWhatsAppTrack() {
+  const id = myDriverId || 'NOID';
+  const msg = encodeURIComponent(`📍 *Track my live carpool*\nLink: saathchalo.in/track/${id}\nETA soon 🚗\n_SaathChalo Carpool_`);
+  window.open('https://wa.me/?text=' + msg, '_blank');
+}
+
+function shareRideWA(d) {
+  const msg = encodeURIComponent(
+    `🚗 *SaathChalo Ride*\n\nDriver: ${d.name}\nFrom: ${d.from||'—'}\nTo: ${d.to||'—'}\nTime: ${d.time||'—'}\nCharge: ${d.price||'Free'}\n\n_Book on SaathChalo_`
+  );
+  window.open('https://wa.me/?text=' + msg, '_blank');
+}
+
+function copyLink() {
+  const link = document.getElementById('share-link').textContent;
+  navigator.clipboard && navigator.clipboard.writeText(link);
+  showToast('📋 Link copied!');
+}
+
+// ══════════════════════════════════════════════
+// HR EXPORT
+// ══════════════════════════════════════════════
+function exportCSV() {
+  const store = window._demoStore || {};
+  const rows = [['Name','Department','From','To','Time','Seats','Price','Phone']];
+  Object.values(store).forEach(d => rows.push([d.name,d.dept,d.from,d.to,d.time,d.seats,d.price,d.phone]));
+  const csv = rows.map(r => r.join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download = 'saathchalo_carpools.csv';
+  a.click();
+  showToast('📊 CSV downloaded!');
+}
+
+function nudgeAll() { showToast('📢 Reminder sent to all non-carpoolers via HR system'); }
+
+// ══════════════════════════════════════════════
+// UTILS
+// ══════════════════════════════════════════════
+function haversine(lat1, lng1, lat2, lng2) {
+  const R = 6371, dLat = rad(lat2-lat1), dLng = rad(lng2-lng1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+function rad(d) { return d * Math.PI / 180; }
+function genId() { return Math.random().toString(36).slice(2,10).toUpperCase(); }
+function hashStr(s) { let h=0; for(let i=0;i<s.length;i++) h=(Math.imul(31,h)+s.charCodeAt(i))|0; return h; }
+
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.style.display = 'none', 3500);
+}
+
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+function goTab(id) {
+  const allViews = ['map','drive','rides','track','hr'];
+  allViews.forEach(v => {
+    const el = document.getElementById(v === 'map' ? 'map-view' : `view-${v}`);
+    if (el) el.classList.remove('active');
+  });
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  const target = document.getElementById(id === 'map' ? 'map-view' : `view-${id}`);
+  if (target) target.classList.add('active');
+  const tabIdx = allViews.indexOf(id);
+  document.querySelectorAll('.tab')[tabIdx]?.classList.add('active');
+  // Invalidate map sizes after becoming visible
+  if (id === 'map' && map) setTimeout(() => map.invalidateSize(), 50);
+  if (id === 'track' && trackMap) setTimeout(() => trackMap.invalidateSize(), 50);
+}
+
+document.querySelectorAll('.mover').forEach(o => {
+  o.addEventListener('click', e => { if (e.target === o) o.classList.remove('open'); });
+});
+</script>
+
+<!-- ══════════════════════════════════════════════
+     SETUP GUIDE — shown inside the app
+══════════════════════════════════════════════ -->
+<script>
+// Inject setup guide into Drive tab
+window.addEventListener('DOMContentLoaded', () => {
+  const driveView = document.getElementById('view-drive');
+  const guide = document.createElement('div');
+  guide.className = 'card';
+  guide.style.marginBottom = '14px';
+  guide.innerHTML = `
+    <div class="card-title" style="color:var(--amber)">🚀 Steps to Go Live (Real Users)</div>
+    <div style="font-size:12px;line-height:1.9;color:var(--muted)">
+      <b style="color:var(--text)">Right now (Demo mode works instantly):</b><br>
+      1️⃣ Fill your name, route, seats & price below<br>
+      2️⃣ Tap <b style="color:var(--accent2)">"Save & Go Live"</b> — your real GPS location appears on the map<br>
+      3️⃣ Colleagues tap your pin → contact via WhatsApp<br><br>
+      <b style="color:var(--text)">To share with your whole office (5 min setup):</b><br>
+      4️⃣ Create a free <a href="https://firebase.google.com" target="_blank" style="color:var(--accent2)">Firebase</a> project → Realtime Database<br>
+      5️⃣ Replace <code style="color:var(--amber)">REPLACE_WITH_YOUR_*</code> keys in this file's &lt;script&gt; section<br>
+      6️⃣ Host this HTML on <a href="https://pages.github.com" target="_blank" style="color:var(--accent2)">GitHub Pages</a> (free) or share the file<br>
+      7️⃣ All employees open the same URL — everyone sees each other live on the map 🗺️
+    </div>`;
+  driveView.insertBefore(guide, driveView.firstChild);
+});
+</script>
+
+</body>
+</html>
